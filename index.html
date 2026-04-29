@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>테트리스</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #1a1a2e;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #eee;
+    }
+    #game-container {
+      display: flex;
+      gap: 24px;
+      align-items: flex-start;
+    }
+    canvas {
+      border: 2px solid #4444aa;
+      background: #0d0d1a;
+      box-shadow: 0 0 20px #4444aa88;
+    }
+    #side-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 140px;
+    }
+    .panel-box {
+      background: #0d0d1a;
+      border: 2px solid #4444aa;
+      border-radius: 6px;
+      padding: 12px;
+    }
+    .panel-box h3 {
+      font-size: 12px;
+      color: #8888cc;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 8px;
+    }
+    .panel-box .value {
+      font-size: 22px;
+      font-weight: bold;
+      color: #fff;
+    }
+    #next-canvas {
+      display: block;
+      margin-top: 4px;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+    }
+    #message {
+      text-align: center;
+      font-size: 14px;
+      color: #aaa;
+      line-height: 1.6;
+    }
+    #message strong {
+      color: #fff;
+      display: block;
+      font-size: 18px;
+      margin-bottom: 6px;
+    }
+    button {
+      margin-top: 10px;
+      width: 100%;
+      padding: 8px;
+      background: #4444aa;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      font-family: inherit;
+    }
+    button:hover { background: #5555cc; }
+    .keys {
+      font-size: 11px;
+      color: #666;
+      line-height: 1.8;
+    }
+  </style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="board" width="300" height="600"></canvas>
+  <div id="side-panel">
+    <div class="panel-box">
+      <h3>점수</h3>
+      <div class="value" id="score">0</div>
+    </div>
+    <div class="panel-box">
+      <h3>레벨</h3>
+      <div class="value" id="level">1</div>
+    </div>
+    <div class="panel-box">
+      <h3>줄</h3>
+      <div class="value" id="lines">0</div>
+    </div>
+    <div class="panel-box">
+      <h3>다음</h3>
+      <canvas id="next-canvas" width="120" height="80"></canvas>
+    </div>
+    <div class="panel-box" id="message">
+      <strong>테트리스</strong>
+      <button id="start-btn">시작</button>
+    </div>
+    <div class="panel-box keys">
+      ← → 이동<br>
+      ↑ 회전<br>
+      ↓ 빠르게<br>
+      Space 드롭<br>
+      P 일시정지
+    </div>
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, BLOCK = 30;
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const nextCanvas = document.getElementById('next-canvas');
+const nctx = nextCanvas.getContext('2d');
+
+const COLORS = [
+  null,
+  '#00f0f0', // I - cyan
+  '#0000f0', // J - blue
+  '#f0a000', // L - orange
+  '#f0f000', // O - yellow
+  '#00f000', // S - green
+  '#a000f0', // T - purple
+  '#f00000', // Z - red
+];
+
+const SHAPES = [
+  null,
+  [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], // I
+  [[1,0,0],[1,1,1],[0,0,0]],                   // J
+  [[0,0,1],[1,1,1],[0,0,0]],                   // L
+  [[1,1],[1,1]],                                // O
+  [[0,1,1],[1,1,0],[0,0,0]],                   // S
+  [[0,1,0],[1,1,1],[0,0,0]],                   // T
+  [[1,1,0],[0,1,1],[0,0,0]],                   // Z
+];
+
+let board, score, level, lines, gameOver, paused, animId;
+let piece, nextPiece, dropInterval, lastTime, dropCounter;
+
+function createBoard() {
+  return Array.from({length: ROWS}, () => Array(COLS).fill(0));
+}
+
+function randomPiece() {
+  const type = Math.floor(Math.random() * 7) + 1;
+  const shape = SHAPES[type].map(r => [...r]);
+  return {
+    type,
+    shape,
+    x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2),
+    y: 0,
+  };
+}
+
+function rotate(shape) {
+  const rows = shape.length, cols = shape[0].length;
+  const result = Array.from({length: cols}, () => Array(rows).fill(0));
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      result[c][rows - 1 - r] = shape[r][c];
+  return result;
+}
+
+function collides(p, board, dx=0, dy=0, shape=null) {
+  const s = shape || p.shape;
+  for (let r = 0; r < s.length; r++) {
+    for (let c = 0; c < s[r].length; c++) {
+      if (!s[r][c]) continue;
+      const nx = p.x + c + dx, ny = p.y + r + dy;
+      if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+      if (ny >= 0 && board[ny][nx]) return true;
+    }
+  }
+  return false;
+}
+
+function merge(p, board) {
+  p.shape.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val && p.y + r >= 0) board[p.y + r][p.x + c] = p.type;
+    })
+  );
+}
+
+function clearLines(board) {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (board[r].every(v => v)) {
+      board.splice(r, 1);
+      board.unshift(Array(COLS).fill(0));
+      cleared++;
+      r++;
+    }
+  }
+  return cleared;
+}
+
+const SCORE_TABLE = [0, 100, 300, 500, 800];
+
+function addScore(cleared) {
+  score += SCORE_TABLE[cleared] * level;
+  lines += cleared;
+  level = Math.floor(lines / 10) + 1;
+  dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+  document.getElementById('score').textContent = score;
+  document.getElementById('level').textContent = level;
+  document.getElementById('lines').textContent = lines;
+}
+
+function drawBlock(context, x, y, type, size=BLOCK) {
+  const color = COLORS[type];
+  context.fillStyle = color;
+  context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
+  context.fillStyle = 'rgba(255,255,255,0.2)';
+  context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+  context.fillStyle = 'rgba(0,0,0,0.2)';
+  context.fillRect(x * size + 1, y * size + size - 5, size - 2, 4);
+}
+
+function drawGhost() {
+  let dy = 0;
+  while (!collides(piece, board, 0, dy + 1)) dy++;
+  if (dy === 0) return;
+  ctx.globalAlpha = 0.2;
+  piece.shape.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val) drawBlock(ctx, piece.x + c, piece.y + r + dy, piece.type);
+    })
+  );
+  ctx.globalAlpha = 1;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // grid
+  ctx.strokeStyle = '#1a1a3a';
+  ctx.lineWidth = 0.5;
+  for (let r = 0; r < ROWS; r++) {
+    ctx.beginPath(); ctx.moveTo(0, r * BLOCK); ctx.lineTo(COLS * BLOCK, r * BLOCK); ctx.stroke();
+  }
+  for (let c = 0; c < COLS; c++) {
+    ctx.beginPath(); ctx.moveTo(c * BLOCK, 0); ctx.lineTo(c * BLOCK, ROWS * BLOCK); ctx.stroke();
+  }
+
+  // board
+  board.forEach((row, r) => row.forEach((val, c) => { if (val) drawBlock(ctx, c, r, val); }));
+
+  // ghost
+  if (piece) drawGhost();
+
+  // current piece
+  if (piece) {
+    piece.shape.forEach((row, r) =>
+      row.forEach((val, c) => { if (val) drawBlock(ctx, piece.x + c, piece.y + r, piece.type); })
+    );
+  }
+}
+
+function drawNext() {
+  nctx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  if (!nextPiece) return;
+  const s = 24;
+  const shape = nextPiece.shape;
+  const ox = Math.floor((nextCanvas.width / s - shape[0].length) / 2);
+  const oy = Math.floor((nextCanvas.height / s - shape.length) / 2);
+  shape.forEach((row, r) =>
+    row.forEach((val, c) => {
+      if (val) {
+        nctx.fillStyle = COLORS[nextPiece.type];
+        nctx.fillRect((ox + c) * s + 1, (oy + r) * s + 1, s - 2, s - 2);
+        nctx.fillStyle = 'rgba(255,255,255,0.2)';
+        nctx.fillRect((ox + c) * s + 1, (oy + r) * s + 1, s - 2, 4);
+      }
+    })
+  );
+}
+
+function spawnPiece() {
+  piece = nextPiece || randomPiece();
+  nextPiece = randomPiece();
+  drawNext();
+  if (collides(piece, board)) {
+    gameOver = true;
+    cancelAnimationFrame(animId);
+    document.getElementById('message').innerHTML =
+      '<strong>게임 오버</strong>점수: ' + score + '<button id="start-btn">다시 시작</button>';
+    document.getElementById('start-btn').addEventListener('click', startGame);
+  }
+}
+
+function drop() {
+  if (!collides(piece, board, 0, 1)) {
+    piece.y++;
+  } else {
+    merge(piece, board);
+    const cleared = clearLines(board);
+    addScore(cleared);
+    spawnPiece();
+  }
+}
+
+function hardDrop() {
+  while (!collides(piece, board, 0, 1)) piece.y++;
+  drop();
+}
+
+function moveLeft()  { if (!collides(piece, board, -1, 0)) piece.x--; }
+function moveRight() { if (!collides(piece, board,  1, 0)) piece.x++; }
+function rotatePiece() {
+  const rotated = rotate(piece.shape);
+  if (!collides(piece, board, 0, 0, rotated)) {
+    piece.shape = rotated;
+  } else if (!collides(piece, board, 1, 0, rotated)) {
+    piece.x++; piece.shape = rotated;
+  } else if (!collides(piece, board, -1, 0, rotated)) {
+    piece.x--; piece.shape = rotated;
+  }
+}
+
+function gameLoop(ts) {
+  if (gameOver || paused) return;
+  dropCounter += ts - (lastTime || ts);
+  lastTime = ts;
+  if (dropCounter >= dropInterval) { drop(); dropCounter = 0; }
+  draw();
+  animId = requestAnimationFrame(gameLoop);
+}
+
+function startGame() {
+  board = createBoard();
+  score = 0; level = 1; lines = 0;
+  gameOver = false; paused = false;
+  dropInterval = 1000; dropCounter = 0; lastTime = 0;
+  document.getElementById('score').textContent = 0;
+  document.getElementById('level').textContent = 1;
+  document.getElementById('lines').textContent = 0;
+  document.getElementById('message').innerHTML =
+    '<strong>테트리스</strong><span style="font-size:12px;color:#888">P = 일시정지</span>';
+  nextPiece = randomPiece();
+  spawnPiece();
+  cancelAnimationFrame(animId);
+  animId = requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener('keydown', e => {
+  if (gameOver) return;
+  switch(e.code) {
+    case 'ArrowLeft':  e.preventDefault(); moveLeft();    break;
+    case 'ArrowRight': e.preventDefault(); moveRight();   break;
+    case 'ArrowDown':  e.preventDefault(); drop(); dropCounter = 0; break;
+    case 'ArrowUp':    e.preventDefault(); rotatePiece(); break;
+    case 'Space':      e.preventDefault(); hardDrop();    break;
+    case 'KeyP':
+      paused = !paused;
+      if (!paused) { lastTime = 0; animId = requestAnimationFrame(gameLoop); }
+      else {
+        cancelAnimationFrame(animId);
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 32px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillText('일시정지', canvas.width/2, canvas.height/2);
+      }
+      break;
+  }
+});
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+</script>
+</body>
+</html>
